@@ -9,13 +9,20 @@ import styles from "./MatchStatsTeamTable.module.css";
 import { CLASS_ICONS } from "../../constants";
 import { RTCWColorText } from "../../components/RTCWColorText/RTCWColorText"
 
+const HIDDEN_BY_DEFAULT = new Set([
+  "gibs", "suicides", "damageteam",
+  "obj_taken", "obj_captured", "obj_killcarrier", "obj_returned", "obj_destroyed", "obj_held_sec",
+]);
+
 const MatchStatsTeamTable: React.FC<{
   teamName: string;
   teamData: any[];
   displayHeader: boolean;
   elos: IElos;
   classes: IClasses;
-}> = ({ teamName, teamData, displayHeader, elos, classes }) => {
+  showAllColumns?: boolean;
+  sparklineData?: Record<string, number[]> | null;
+}> = ({ teamName, teamData, displayHeader, elos, classes, showAllColumns = false, sparklineData }) => {
   const history = useHistory();
   const data = React.useMemo(
     () =>
@@ -52,16 +59,13 @@ const MatchStatsTeamTable: React.FC<{
           obj_killcarrier: player.categories.obj_killcarrier,
           obj_taken: player.categories.obj_taken,
           obj_destroyed: player.categories.obj_destroyed,
+          sparkline: sparklineData?.[player.playerId] ?? null,
         };
 
         // Add time_played if it exists
         if (player.categories.time_played != null) {
-          d.time_played = (
-            <>
-              {(
-                (player.categories.time_played / (player.categories.time_allies + player.categories.time_axis) * 100).toFixed(1))}
-              %
-            </>
+          d.time_played = parseFloat(
+            (player.categories.time_played / (player.categories.time_allies + player.categories.time_axis) * 100).toFixed(1)
           );
         }
 
@@ -72,7 +76,7 @@ const MatchStatsTeamTable: React.FC<{
 
         return d;
       }),
-    [teamData]
+    [teamData, sparklineData]
   );
 
   // Check if any player has time data
@@ -246,10 +250,24 @@ const MatchStatsTeamTable: React.FC<{
           }
         )
       }
+
+      if (sparklineData) {
+        const killsIdx = temp_col.findIndex((c: any) => c.accessor === "kills");
+        temp_col.splice(killsIdx + 1, 0, {
+          Header: "Over Time",
+          accessor: "sparkline",
+          isNumeric: false,
+        } as any);
+      }
+
+      if (!showAllColumns) {
+        temp_col = temp_col.filter((col) => !HIDDEN_BY_DEFAULT.has(col.accessor));
+      }
+
       return temp_col;
     }
     ,
-    [hasTimePlayedData, hasObjHeldData]
+    [hasTimePlayedData, hasObjHeldData, showAllColumns, sparklineData]
   );
 
   const createGoToPlayerPage = useCallback(
@@ -362,6 +380,69 @@ const _renderPlayerName = (aliasColored: string) => {
   return <RTCWColorText coloredString={aliasColored} />;
 };
 
+const _renderSparkline = (data: number[] | null) => {
+  if (!data || data.length === 0) return null;
+
+  const w = 80;
+  const h = 20;
+  const pad = 2;
+
+  if (data.length === 1) {
+    return (
+      <svg width={w} height={h}>
+        <circle cx={w / 2} cy={h / 2} r={2} fill="#68D391" />
+      </svg>
+    );
+  }
+
+  const max = Math.max(...data);
+  const min = Math.min(...data);
+  const range = max - min || 1;
+  const pw = w - pad * 2;
+  const ph = h - pad * 2;
+
+  const points = data
+    .map((val, i) => {
+      const x = pad + (i / (data.length - 1)) * pw;
+      const y = pad + ph - ((val - min) / range) * ph;
+      return `${x},${y}`;
+    })
+    .join(" ");
+
+  return (
+    <svg width={w} height={h}>
+      <polyline
+        points={points}
+        fill="none"
+        stroke="#68D391"
+        strokeWidth={1.5}
+        strokeLinejoin="round"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+};
+
+const _renderTimePlayedBar = (pct: number) => {
+  if (pct == null) return null;
+  return (
+    <Box position="relative" w="60px" h="14px" bg="whiteAlpha.200" borderRadius="2px">
+      <Box
+        position="absolute"
+        top={0}
+        left={0}
+        h="100%"
+        w={`${Math.min(pct, 100)}%`}
+        bg="blue.400"
+        borderRadius="2px"
+      />
+      <Text position="absolute" w="100%" textAlign="center" fontSize="xs" lineHeight="14px">
+        {pct}%
+      </Text>
+    </Box>
+  );
+};
+
 const _renderCell = (cell: any) => {
   if (cell.column.id === "kdr") {
     return _renderKdrCell(cell);
@@ -374,6 +455,12 @@ const _renderCell = (cell: any) => {
   }
   if (cell.column.id === "class") {
     return _renderPlayerClassCell(cell.value);
+  }
+  if (cell.column.id === "sparkline") {
+    return _renderSparkline(cell.value);
+  }
+  if (cell.column.id === "time_played") {
+    return _renderTimePlayedBar(cell.value);
   }
 
   return cell.render("Cell");

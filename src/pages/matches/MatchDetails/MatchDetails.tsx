@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { useMemo } from "react";
-import { useQuery } from "react-query";
+import { useQuery, useQueries } from "react-query";
 import { useParams } from "react-router-dom";
 import { StatsApi } from "../../../api";
 import { deriveAwardsfromStats } from "../../../util/awards-calc";
@@ -36,7 +36,36 @@ export const MatchDetails: React.FC = () => {
     statsParam,
     () => StatsApi.Matches.MatchStats(statsParam, groupFlag)
   );
-  
+
+  const matchIds = useMemo(() => {
+    if (!groupFlag || !data?.match_summary?.results) return [];
+    return Object.keys(data.match_summary.results).sort();
+  }, [data, groupFlag]);
+
+  const matchStatsQueries = useQueries(
+    matchIds.map((mid) => ({
+      queryKey: ['match-sparkline', mid],
+      queryFn: () => StatsApi.Matches.MatchStats(mid, false),
+      staleTime: Infinity,
+    }))
+  );
+
+  const sparklineData = useMemo<Record<string, number[]> | null>(() => {
+    if (!groupFlag || matchIds.length === 0) return null;
+    if (matchStatsQueries.some((q: any) => !q.data)) return null;
+
+    const result: Record<string, number[]> = {};
+    for (const query of matchStatsQueries) {
+      const matchData = query.data as IStatsResponse;
+      for (const playerDict of matchData.statsall) {
+        const guid = Object.keys(playerDict)[0];
+        if (!result[guid]) result[guid] = [];
+        result[guid].push(playerDict[guid].categories.kills);
+      }
+    }
+    return result;
+  }, [matchStatsQueries, groupFlag, matchIds]);
+
   let awards = {};
   let elos: any = null;
   let gamelog: any = null;
@@ -157,6 +186,7 @@ export const MatchDetails: React.FC = () => {
               displayHeader={actualData.b.length > 0}
               elos={elos}
               classes={classes}
+              sparklineData={sparklineData}
             />
           )}
           {statsType == "wstats" && wstatsall && (
